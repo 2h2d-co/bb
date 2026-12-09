@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import {
   useCliCommandStatus,
+  useServerServiceStatus,
   useSystemConfig,
 } from "@/hooks/queries/system-queries";
 import { useLocalHostDaemonAccess } from "@/hooks/useHostDaemon";
@@ -17,6 +18,11 @@ export function useSettingsSearchConditions(): ReadonlySet<SettingsSearchConditi
   );
   const { accessState } = useLocalHostDaemonAccess();
   const cliCommandSupported = useCliCommandStatus().data?.supported ?? false;
+  const serverServiceStatus = useServerServiceStatus().data;
+  const serverServiceAvailable =
+    serverServiceStatus !== undefined &&
+    (serverServiceStatus.unsupportedReason === null ||
+      serverServiceStatus.serviceFile !== null);
   const systemConfig = useSystemConfig().data;
   const performanceDiagnosticsAvailable =
     systemConfig?.performanceDiagnosticsAvailable ?? false;
@@ -48,6 +54,7 @@ export function useSettingsSearchConditions(): ReadonlySet<SettingsSearchConditi
     const conditions: [SettingsSearchCondition, boolean][] = [
       ["markdownRendererChoices", hasMarkdownRendererChoices],
       ["cliCommand", cliCommandSupported],
+      ["serverService", serverServiceAvailable],
       ["composers", hasComposers],
       ["desktopBrowser", desktopBrowserAvailable],
       ["desktopQuitConfirmation", desktopQuitConfirmationAvailable],
@@ -68,6 +75,7 @@ export function useSettingsSearchConditions(): ReadonlySet<SettingsSearchConditi
     );
   }, [
     cliCommandSupported,
+    serverServiceAvailable,
     hasMarkdownRendererChoices,
     hasFileOpeners,
     desktopBrowserAvailable,

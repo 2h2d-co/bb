@@ -17,6 +17,7 @@ import { SYSTEM_EXECUTION_OPTIONS_QUERY_KEY } from "@/hooks/queries/query-keys";
 import { permissionModeValues } from "@bb/domain";
 import type {
   SystemCliCommandStatus,
+  SystemServerServiceStatus,
   SystemCliSkillsStatusResponse,
   SystemExecutionOptionsResponse,
   SystemMobileAppReleasesResponse,
@@ -52,6 +53,7 @@ import {
   allSystemProvidersQueryKeyPrefix,
   hostProviderCliStatusQueryKey,
   systemCliCommandQueryKey,
+  systemServerServiceQueryKey,
   systemCliSkillsQueryKey,
   systemAiServicesQueryKey,
   systemConfigQueryKey,
@@ -661,6 +663,22 @@ export function useCliCommandStatus(options?: QueryOptions) {
     queryKey: systemCliCommandQueryKey(),
     queryFn: ({ signal }) => sdk.system.experimental_cliCommand({ signal }),
     enabled: options?.enabled ?? true,
+    staleTime: 30_000,
+  });
+}
+
+const SERVER_SERVICE_PENDING_REFETCH_MS = 5_000;
+
+export function useServerServiceStatus(options?: QueryOptions) {
+  return useQuery<SystemServerServiceStatus>({
+    queryKey: systemServerServiceQueryKey(),
+    queryFn: ({ signal }) => sdk.system.experimental_serverService({ signal }),
+    enabled: options?.enabled ?? true,
+    refetchInterval: (query) =>
+      query.state.data?.serviceFile != null &&
+      query.state.data.state !== "running"
+        ? SERVER_SERVICE_PENDING_REFETCH_MS
+        : false,
     staleTime: 30_000,
   });
 }
