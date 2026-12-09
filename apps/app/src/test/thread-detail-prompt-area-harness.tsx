@@ -141,6 +141,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       sessionOptionsControl,
       showScrollToBottomButton,
       stack,
+      stagedProviderSwitch,
       suppressPluginComposerCustomizations,
       textEffects,
     }: {
@@ -172,6 +173,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
         provider: {
           selectedId: string;
           onChange?: (value: string) => void;
+          switchBlockedReason?: string | null;
         };
         handoff?: {
           active: boolean;
@@ -203,6 +205,10 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       sessionOptionsControl?: ReactNode;
       showScrollToBottomButton?: boolean;
       stack: ReactNode;
+      stagedProviderSwitch?: {
+        providerLabel: string;
+        onCancel: () => void;
+      } | null;
       suppressPluginComposerCustomizations?: boolean;
       textEffects?: readonly {
         effect: { className: string };
@@ -384,6 +390,19 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
               }
             >
               Attach file
+            </button>
+          </>
+        ) : null}
+        <div data-testid="provider-switch-blocked">
+          {execution.provider.switchBlockedReason ?? ""}
+        </div>
+        {stagedProviderSwitch ? (
+          <>
+            <div data-testid="staged-provider-switch">
+              {stagedProviderSwitch.providerLabel}
+            </div>
+            <button type="button" onClick={stagedProviderSwitch.onCancel}>
+              Keep the current provider
             </button>
           </>
         ) : null}
