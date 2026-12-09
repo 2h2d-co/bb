@@ -102,6 +102,8 @@ import { TimelineDetailScroll } from "./TimelineDetailScroll.js";
 import { Button } from "@bb/shared-ui/button";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
 import { presentationTintStyle } from "./presentation-display.js";
+import { applyTimelineTransforms } from "./timeline-transforms.js";
+import { useThreadProvider } from "../thread-provider-context.js";
 import { usePluginIconUrl } from "@/lib/plugin-logos";
 import {
   PluginTimelineRendererBody,
@@ -373,6 +375,7 @@ const LatestActionableAssistantMessageIdContext = createContext<string | null>(
 const LatestActionableUserMessageIdContext = createContext<string | null>(null);
 const StreamingAssistantMessageIdContext = createContext<string | null>(null);
 const EMPTY_ROW_ID_SET: ReadonlySet<string> = new Set<string>();
+const EMPTY_VIEW_ROWS: readonly ThreadTimelineViewRow[] = [];
 const TimelineSearchExpansionContext =
   createContext<ReadonlySet<string>>(EMPTY_ROW_ID_SET);
 const TIMELINE_TERMINAL_EXPANSION_RETENTION = 24;
@@ -1151,11 +1154,43 @@ function TimelineExpandableBodyContent({
           streaming={row.status === "pending"}
         />
       ) : null;
+    case "group":
+      return (
+        <TimelineRowsList
+          rows={row.children}
+          scopeActive={false}
+          showAssistantMessageActions={showAssistantMessageActions}
+          compactActivityIntents={compactActivityIntents}
+          spacing="nested"
+          className={NESTED_TIMELINE_GROUP_LINE_CLASS_NAME}
+          unreadDividerAutoScroll={false}
+          unreadDividerPlacement={null}
+        />
+      );
     case "conversation":
       return null;
     default:
       return assertNever(row);
   }
+}
+
+function useTransformedTimelineRows(
+  rows: readonly ThreadTimelineViewRow[],
+  scope: "top-level" | "nested",
+  threadId: string,
+  running: boolean,
+): readonly ThreadTimelineViewRow[] {
+  const transforms = usePluginSlotKind("timelineTransforms");
+  const { providerId } = useThreadProvider();
+  return useMemo(
+    () =>
+      applyTimelineTransforms(rows, transforms, {
+        thread: { id: threadId, providerId },
+        scope,
+        running,
+      }),
+    [providerId, rows, running, scope, threadId, transforms],
+  );
 }
 
 function WorkRowBodyWithPluginRenderer({
@@ -1200,10 +1235,32 @@ function TurnRowBody({
       />
     );
   }
+  return (
+    <LoadedTurnRowBody
+      compactActivityIntents={compactActivityIntents}
+      rows={row.children}
+      showAssistantMessageActions={showAssistantMessageActions}
+    />
+  );
+}
 
+function LoadedTurnRowBody({
+  compactActivityIntents,
+  rows: sourceRows,
+  showAssistantMessageActions,
+}: Omit<TurnRowBodyProps, "row"> & {
+  rows: readonly ThreadTimelineViewRow[];
+}) {
+  const { threadId } = useTimelineRendererStaticContext();
+  const rows = useTransformedTimelineRows(
+    sourceRows,
+    "nested",
+    threadId ?? "",
+    false,
+  );
   return (
     <TimelineRowsList
-      rows={row.children}
+      rows={rows}
       scopeActive={false}
       showAssistantMessageActions={showAssistantMessageActions}
       compactActivityIntents={compactActivityIntents}
@@ -1302,9 +1359,16 @@ function LazyTurnRowBody({
     useTimelineDetailIdentity(row, threadId, null),
     true,
   );
-  const rows = detail.rows
+  const sourceRows = detail.rows
     ? getViewRows(detail.rows, { closedScope: true })
     : null;
+  const transformedRows = useTransformedTimelineRows(
+    sourceRows ?? EMPTY_VIEW_ROWS,
+    "nested",
+    threadId ?? "",
+    false,
+  );
+  const rows = sourceRows === null ? null : transformedRows;
 
   return (
     <div
@@ -1519,6 +1583,7 @@ export function pastRowDimClassName({
     case "turn":
     case "bundle-summary":
     case "step-summary":
+    case "group":
       return row.status === "completed" ? PAST_ROW_DIM_CLASS_NAME : undefined;
     case "conversation":
       return undefined;
@@ -2368,9 +2433,15 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
   const rollUpOpenStep = scopeActive && props.activeTurnDisplay === "rollup";
   const getViewRows = useTimelineViewRowsCache(rollUpOpenStep);
   const [windowingMeasurements] = useState(() => new Map<string, number>());
-  const rows = useMemo(
+  const viewRows = useMemo(
     () => getViewRows(props.timelineRows, { rollUpOpenStep }),
     [getViewRows, props.timelineRows, rollUpOpenStep],
+  );
+  const rows = useTransformedTimelineRows(
+    viewRows,
+    "top-level",
+    props.threadId ?? props.timelineRows[0]?.threadId ?? "",
+    scopeActive,
   );
   const latestActionableAssistantMessageId = useMemo(
     () => findLastActionableAssistantMessageId(rows),

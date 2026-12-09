@@ -56,6 +56,7 @@ import type {
   ExperimentalSidebarNavigationRegistration,
   PluginThreadListRegistration,
   PluginTimelineRendererRegistration,
+  PluginTimelineTransformRegistration,
 } from "@get-bb/plugin-sdk";
 import {
   collectComposerCustomization,
@@ -650,6 +651,7 @@ export interface CollectedPluginAppRegistrations {
   providerIcons: CollectedPluginProviderIconRegistration[];
   icons: ExperimentalIconRegistration[];
   timelineRenderers: PluginTimelineRendererRegistration[];
+  timelineTransforms: PluginTimelineTransformRegistration[];
   environmentProviderInputs: PluginEnvironmentProviderInputsRegistration[];
   machineProviderInputs: PluginMachineProviderInputsRegistration[];
   contentScripts: PluginContentScriptRegistration[];
@@ -799,6 +801,7 @@ export function collectPluginAppRegistrations(
     providerIcons: [],
     icons: [],
     timelineRenderers: [],
+    timelineTransforms: [],
     environmentProviderInputs: [],
     machineProviderInputs: [],
     contentScripts: [],
@@ -845,6 +848,7 @@ export function collectPluginAppRegistrations(
     command: new Set<string>(),
     providerIcon: new Set<string>(),
     timelineRenderer: new Set<string>(),
+    timelineTransform: new Set<string>(),
     environmentProviderInputs: new Set<string>(),
     machineProviderInputs: new Set<string>(),
     contentScript: new Set<string>(),
@@ -1737,6 +1741,18 @@ export function collectPluginAppRegistrations(
         collected.timelineRenderers.push({
           kind: itemKind,
           component: requireComponent(kind, registration.component),
+        });
+      },
+      experimental_timelineTransform(registration) {
+        const kind = "slots.experimental_timelineTransform";
+        const id = requireNonEmptyString(kind, "id", registration?.id);
+        requireUniqueId(kind, seenIds.timelineTransform, id);
+        if (typeof registration.transform !== "function") {
+          throw new Error(`${kind}: "transform" must be a function`);
+        }
+        collected.timelineTransforms.push({
+          id,
+          transform: registration.transform,
         });
       },
       experimental_environmentProviderInputs(registration) {
