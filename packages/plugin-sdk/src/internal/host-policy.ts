@@ -49,6 +49,7 @@ import type {
   PluginMentionTrigger,
   PluginMachineProviderDeclaration,
   ServerAccessProviderDeclaration,
+  ServerAccessRouteKind,
   PluginProviderCapabilities,
   PluginProviderComposerAction,
   PluginProviderActiveTurnDisplay,
@@ -2953,6 +2954,8 @@ export interface NormalizedPluginMachineProvider {
   description: string;
   icon: string;
   ephemeral: boolean;
+  /** `null` when the provider's machines can reach every server route kind. */
+  reachableServerRouteKinds: ServerAccessRouteKind[] | null;
   inputs: StandardSchemaV1 | null;
   inputsJsonSchema: JsonValue | null;
   availability: NonNullable<
@@ -2982,6 +2985,15 @@ export function validatePluginMachineProviderDeclaration(
   const icon = z.string().trim().min(1).parse(declaration.icon);
   assertProviderIconShape("machine provider", id, icon);
   const ephemeral = z.boolean().default(false).parse(declaration.ephemeral);
+  const reachableServerRouteKinds =
+    declaration.reachableServerRouteKinds === undefined
+      ? null
+      : z
+          .array(
+            z.enum(["local-network", "private-overlay", "relay", "custom"]),
+          )
+          .min(1)
+          .parse([...declaration.reachableServerRouteKinds]);
   const inputs = normalizeProviderInputs(
     "machine provider",
     id,
@@ -3022,6 +3034,7 @@ export function validatePluginMachineProviderDeclaration(
     description,
     icon,
     ephemeral,
+    reachableServerRouteKinds,
     inputs: inputs === null ? null : inputs.schema,
     inputsJsonSchema: inputs === null ? null : inputs.jsonSchema,
     availability: declaration.availability ?? null,
