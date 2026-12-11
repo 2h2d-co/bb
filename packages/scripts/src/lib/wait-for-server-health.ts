@@ -12,6 +12,7 @@ export async function waitForServerHealth(
   while (Date.now() <= deadline) {
     try {
       const response = await fetch(`${serverUrl}/health`);
+      await response.body?.cancel().catch(() => undefined);
       if (response.ok) {
         return;
       }

@@ -104,6 +104,7 @@ async function fetchRegistryDocument(): Promise<unknown> {
     signal: AbortSignal.timeout(REGISTRY_FETCH_TIMEOUT_MS),
   });
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`The ACP registry answered ${response.status}.`);
   }
   return response.json();

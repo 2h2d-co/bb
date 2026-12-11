@@ -240,16 +240,22 @@ export async function readOpenCodeGoUsage(
         signal: AbortSignal.timeout(15_000),
       },
     );
-    if (response.status === 401)
+    if (response.status === 401) {
+      await response.body?.cancel().catch(() => undefined);
       return { supported: true, usage: { status: "expired" } };
-    if (response.status === 403)
+    }
+    if (response.status === 403) {
+      await response.body?.cancel().catch(() => undefined);
       return failure(
         "OpenCode Go usage access was denied. Check that the account has an active Go subscription.",
       );
-    if (!response.ok)
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       return failure(
         `OpenCode Go usage request failed (HTTP ${response.status}).`,
       );
+    }
     const parsed = usageSchema.safeParse(await response.json());
     if (!parsed.success)
       return failure("OpenCode Go returned invalid usage information.");

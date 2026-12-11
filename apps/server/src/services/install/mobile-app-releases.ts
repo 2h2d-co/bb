@@ -33,19 +33,33 @@ async function readReleases(): Promise<SystemMobileAppReleasesResponse> {
       },
     ),
   ]);
-  if (!manifestResponse.ok || !releaseResponse.ok) return { android: null };
-  const manifest = androidAppArtifactSchema.parse(
-    await manifestResponse.json(),
-  );
-  const release = releaseSchema.parse(await releaseResponse.json());
-  const asset = release.assets.find(
-    (asset) =>
-      asset.name === `${manifest.sha256}.apk` &&
-      asset.state === "uploaded" &&
-      asset.size === manifest.size,
-  );
-  if (!asset) return { android: null };
-  return { android: { ...manifest, updatedAt: asset.updated_at } };
+  const cancelUnconsumed = async (response: Response) => {
+    if (!response.bodyUsed) {
+      await response.body?.cancel().catch(() => undefined);
+    }
+  };
+  try {
+    if (!manifestResponse.ok || !releaseResponse.ok) {
+      return { android: null };
+    }
+    const manifest = androidAppArtifactSchema.parse(
+      await manifestResponse.json(),
+    );
+    const release = releaseSchema.parse(await releaseResponse.json());
+    const asset = release.assets.find(
+      (asset) =>
+        asset.name === `${manifest.sha256}.apk` &&
+        asset.state === "uploaded" &&
+        asset.size === manifest.size,
+    );
+    if (!asset) return { android: null };
+    return { android: { ...manifest, updatedAt: asset.updated_at } };
+  } finally {
+    await Promise.all([
+      cancelUnconsumed(manifestResponse),
+      cancelUnconsumed(releaseResponse),
+    ]);
+  }
 }
 
 export function createMobileAppReleaseService() {

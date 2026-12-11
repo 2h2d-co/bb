@@ -1750,6 +1750,7 @@ async function resolveClientSshTargetHostId(
   const hostsUrl = new URL("/api/v1/hosts", serverOrigin);
   const response = await fetch(hostsUrl);
   if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(
       `Failed to list hosts from ${serverOrigin}: HTTP ${response.status}`,
     );
@@ -1866,7 +1867,10 @@ async function mintLocalSignInLink(args: {
       new URL("/api/v1/access/pairings", args.serverUrl),
       { method: "POST", headers: localServerHeaders(args.dataDir) },
     );
-    if (!response.ok) return null;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
     const pairing = z
       .object({ code: z.string() })
       .safeParse(await response.json());
@@ -1899,6 +1903,7 @@ async function refreshRunningServerConfig(
   }
 
   if (response.ok) {
+    await response.body?.cancel().catch(() => undefined);
     return true;
   }
 
@@ -2411,6 +2416,7 @@ async function isHealthyServerAnswering(url: string): Promise<boolean> {
       signal: AbortSignal.timeout(HEALTH_CHECK_REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       return false;
     }
     const health = serverHealthResponseSchema.safeParse(await response.json());
@@ -2446,6 +2452,8 @@ export async function waitForServerHealth(
           return;
         }
         foreignServerAnswered = true;
+      } else {
+        await response.body?.cancel().catch(() => undefined);
       }
     } catch {}
     await delayMilliseconds({ ms: HEALTH_CHECK_INTERVAL_MS });
@@ -2493,6 +2501,8 @@ export async function waitForHostDaemonStatus(
         ) {
           return;
         }
+      } else {
+        await response.body?.cancel().catch(() => undefined);
       }
     } catch {}
     await sleep(HEALTH_CHECK_INTERVAL_MS, undefined, { signal: args.signal });

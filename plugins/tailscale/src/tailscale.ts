@@ -502,10 +502,14 @@ export class Tailscale {
         response.status === 403 && retries > 0;
         retries -= 1
       ) {
+        await response.body?.cancel().catch(() => undefined);
         await delay(this.timing.probeRetryMs, signal);
         response = await this.options.fetch(`${base}/health`, { signal });
       }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`HTTP ${response.status}`);
+      }
       const body: unknown = await response.json();
       return typeof body === "object" &&
         body !== null &&
