@@ -3602,6 +3602,51 @@ describe("acp bridge", () => {
     expect(agentMessageTexts().at(-1)).toBe("echo:hi");
   });
 
+  it("advertises writeTextFile: false and forwards HTTP MCP servers directly for Antigravity", async () => {
+    const requestLog = join(workspaceDir, "antigravity-caps-mcp.jsonl");
+    const { providerThreadId } = await startThread({
+      dialectId: "antigravity",
+      mcpServers: [
+        {
+          type: "http",
+          name: "docs",
+          url: "http://127.0.0.1:4321/mcp",
+          headers: { authorization: "Bearer test" },
+        },
+      ],
+      envVars: {
+        FAKE_ACP_REQUEST_LOG: requestLog,
+      },
+    });
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "echo-mcp-server-config", mentions: [] }],
+    });
+    await waitForResponse(turnId);
+    await waitForTurnCompleted();
+
+    const initReq = loggedAcpRequests(requestLog).find(
+      (request) => request.method === "initialize",
+    );
+    expect(initReq?.params).toMatchObject({
+      clientCapabilities: {
+        fs: { readTextFile: true, writeTextFile: false },
+      },
+    });
+    const newSessionReq = loggedAcpRequests(requestLog).find(
+      (request) => request.method === "session/new",
+    );
+    expect(newSessionReq?.params).toMatchObject({
+      mcpServers: [
+        {
+          type: "http",
+          name: "docs",
+          url: "http://127.0.0.1:4321/mcp",
+          headers: [{ name: "authorization", value: "Bearer test" }],
+        },
+      ],
+    });
+  });
+
   it("keeps the instructions in the first prompt when Antigravity does not advertise an appended system prompt", async () => {
     const { providerThreadId } = await startThread({
       dialectId: "antigravity",

@@ -450,15 +450,22 @@ export function planAcpElicitation(
     }
   }
   const shown = fields.filter((entry) => !foldedNames.has(entry.name));
-  if (shown.length > USER_QUESTION_MAX_QUESTIONS) {
+  const orderedShown =
+    shown.length > 1 && shown.every((entry) => /^q\d+$/u.test(entry.name))
+      ? [...shown].sort(
+          (left, right) =>
+            Number(left.name.slice(1)) - Number(right.name.slice(1)),
+        )
+      : shown;
+  if (orderedShown.length > USER_QUESTION_MAX_QUESTIONS) {
     return {
       kind: "unsupported",
-      reason: `bb shows at most ${USER_QUESTION_MAX_QUESTIONS} questions and this form has ${shown.length}`,
+      reason: `bb shows at most ${USER_QUESTION_MAX_QUESTIONS} questions and this form has ${orderedShown.length}`,
     };
   }
 
   const planned: PlannedField[] = [];
-  for (const entry of shown) {
+  for (const entry of orderedShown) {
     const other = companions.get(entry.name) ?? null;
     const field = shownField(entry.field, other);
     if (!field) {

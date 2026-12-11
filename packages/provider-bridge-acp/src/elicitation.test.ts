@@ -639,4 +639,32 @@ describe("planAcpElicitation", () => {
       reason: 'bb cannot show the field "nested"',
     });
   });
+
+  it("orders numeric qN ask_question fields naturally instead of lexically (q1, q2, q10)", () => {
+    const plan = planGeneric(
+      form(
+        {
+          q1: { type: "string", title: "First?" },
+          q10: { type: "string", title: "Tenth?" },
+          q2: {
+            type: "string",
+            title: "Second?",
+            enum: ["a", "b"],
+          },
+          q2_other: { type: "string", title: "Other" },
+        },
+        "Answer these questions",
+        ["q1", "q10"],
+      ),
+    );
+    expect(plan.kind).toBe("questions");
+    if (plan.kind === "questions") {
+      expect(plan.payload.questions.map((q) => q.id)).toEqual([
+        "q1",
+        "q2",
+        "q10",
+      ]);
+      expect(plan.payload.questions[1]?.allowFreeText).toBe(true);
+    }
+  });
 });

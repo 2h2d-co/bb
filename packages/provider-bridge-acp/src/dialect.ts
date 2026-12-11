@@ -1,4 +1,4 @@
-import type { AvailableModel } from "@bb/domain";
+import type { AvailableModel, ThreadEventPlanStep } from "@bb/domain";
 import type { DeltaItemShape } from "@bb/provider-bridge-protocol";
 import { basename } from "node:path";
 import {
@@ -82,7 +82,13 @@ export interface AcpDialect {
     capabilities: AcpAgentCapabilities,
   ): Record<string, unknown> | undefined;
   readonly deferBridgeTools?: boolean;
+  readonly clientWriteTextFile?: boolean;
+  readonly acceptsUnadvertisedHttpMcp?: boolean;
+  readonly nonZeroExitFailsCommand?: boolean;
   commandOutlivesEndTurn?(event: AcpToolCallUpdateEvent): boolean;
+  planStepsFromToolCall?(
+    event: AcpToolCallUpdateEvent,
+  ): { isPlanTool: boolean; steps?: ThreadEventPlanStep[] } | undefined;
   steering?(capabilities: AcpAgentCapabilities): AcpSessionSteering | undefined;
 }
 
@@ -786,6 +792,199 @@ const antigravitySystemPromptAppendSchema = z.object({
   }),
 });
 
+const antigravityCommandRawInputSchema = z
+  .object({
+    command: z.string().optional(),
+    CommandLine: z.string().optional(),
+    command_line: z.string().optional(),
+    commandLine: z.string().optional(),
+  })
+  .passthrough();
+
+const antigravityCommandRawOutputSchema = z
+  .object({
+    combinedOutput: z.string().optional(),
+    combined_output: z.string().optional(),
+    stdout: z.string().optional(),
+    stderr: z.string().optional(),
+    output_for_prompt: z.string().optional(),
+  })
+  .passthrough();
+
+function normalizeAntigravityCommandEvent(
+  event: AcpToolCallUpdateEvent,
+): AcpToolCallUpdateEvent {
+  let next = event;
+  const parsedInput = antigravityCommandRawInputSchema.safeParse(next.rawInput);
+  if (parsedInput.success && parsedInput.data.command === undefined) {
+    const command = [
+      parsedInput.data.CommandLine,
+      parsedInput.data.command_line,
+      parsedInput.data.commandLine,
+    ].find((value) => typeof value === "string" && value.trim().length > 0);
+    if (command !== undefined) {
+      next = {
+        ...next,
+        rawInput: { ...parsedInput.data, command },
+      };
+    }
+  }
+  const parsedOutput = antigravityCommandRawOutputSchema.safeParse(
+    next.rawOutput,
+  );
+  if (parsedOutput.success) {
+    const rawOutput = parsedOutput.data;
+    const hasSharedOutput =
+      rawOutput.stdout !== undefined ||
+      rawOutput.stderr !== undefined ||
+      rawOutput.output_for_prompt !== undefined;
+    const combined = rawOutput.combinedOutput ?? rawOutput.combined_output;
+    if (!hasSharedOutput && combined !== undefined) {
+      next = {
+        ...next,
+        rawOutput: { ...rawOutput, stdout: combined },
+      };
+    }
+  }
+  return next;
+}
+
+const antigravityEditChunkSchema = z
+  .object({
+    TargetContent: z.string().optional(),
+    target_content: z.string().optional(),
+    ReplacementContent: z.string().optional(),
+    replacement_content: z.string().optional(),
+  })
+  .passthrough();
+
+const antigravityEditRawInputSchema = z
+  .object({
+    TargetFile: z.string().optional(),
+    target_file: z.string().optional(),
+    AbsolutePath: z.string().optional(),
+    absolute_path: z.string().optional(),
+    Path: z.string().optional(),
+    path: z.string().optional(),
+    TargetContent: z.string().optional(),
+    target_content: z.string().optional(),
+    ReplacementContent: z.string().optional(),
+    replacement_content: z.string().optional(),
+    ReplacementChunks: z.array(antigravityEditChunkSchema).optional(),
+    replacement_chunks: z.array(antigravityEditChunkSchema).optional(),
+  })
+  .passthrough();
+
+function normalizeAntigravityToolCallEvent(
+  event: AcpToolCallUpdateEvent,
+): AcpToolCallUpdateEvent {
+  if (event.kind === "execute") {
+    return normalizeAntigravityCommandEvent(event);
+  }
+  if (event.kind !== "edit") {
+    return event;
+  }
+  const hasDiff = (event.content ?? []).some((entry) => entry.type === "diff");
+  if (hasDiff) {
+    return event;
+  }
+  const parsed = antigravityEditRawInputSchema.safeParse(event.rawInput);
+  if (!parsed.success) {
+    return event;
+  }
+  const data = parsed.data;
+  const targetPath =
+    event.locations?.[0]?.path ??
+    [
+      data.TargetFile,
+      data.target_file,
+      data.AbsolutePath,
+      data.absolute_path,
+      data.Path,
+      data.path,
+    ].find((value) => typeof value === "string" && value.trim().length > 0);
+  if (targetPath === undefined) {
+    return event;
+  }
+  const rawChunks = data.ReplacementChunks ??
+    data.replacement_chunks ?? [
+      {
+        TargetContent: data.TargetContent,
+        target_content: data.target_content,
+        ReplacementContent: data.ReplacementContent,
+        replacement_content: data.replacement_content,
+      },
+    ];
+  const diffs = rawChunks.flatMap((chunk) => {
+    const oldText = chunk.TargetContent ?? chunk.target_content;
+    const newText = chunk.ReplacementContent ?? chunk.replacement_content;
+    if (oldText === undefined || newText === undefined) {
+      return [];
+    }
+    return [
+      {
+        type: "diff" as const,
+        path: targetPath,
+        oldText,
+        newText,
+      },
+    ];
+  });
+  if (diffs.length === 0) {
+    return event;
+  }
+  return {
+    ...event,
+    content: [...(event.content ?? []), ...diffs],
+  };
+}
+
+const ANTIGRAVITY_UPDATE_STEPS_TITLES = new Set([
+  "Run update_steps",
+  "Running update_steps",
+]);
+
+const antigravityUpdateStepsSchema = z
+  .object({
+    steps: z.array(
+      z
+        .object({
+          title: z.string().min(1),
+          status: z.string().optional(),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
+function antigravityPlanStepsFromToolCall(
+  event: AcpToolCallUpdateEvent,
+): { isPlanTool: boolean; steps?: ThreadEventPlanStep[] } | undefined {
+  if (
+    event.title === undefined ||
+    !ANTIGRAVITY_UPDATE_STEPS_TITLES.has(event.title.trim()) ||
+    (event.kind !== undefined && event.kind !== "other")
+  ) {
+    return undefined;
+  }
+  const parsed = antigravityUpdateStepsSchema.safeParse(event.rawInput);
+  if (!parsed.success) {
+    return { isPlanTool: true };
+  }
+  const steps: ThreadEventPlanStep[] = parsed.data.steps.map((step) => ({
+    step: step.title,
+    status:
+      step.status === "done" || step.status === "completed"
+        ? "completed"
+        : step.status === "in_progress"
+          ? "active"
+          : step.status === "failed"
+            ? "failed"
+            : "pending",
+  }));
+  return { isPlanTool: true, steps };
+}
+
 function antigravityCommandOutlivesEndTurn(
   event: AcpToolCallUpdateEvent,
 ): boolean {
@@ -807,7 +1006,13 @@ function antigravityCommandOutlivesEndTurn(
 export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   id: "antigravity",
   deferBridgeTools: true,
+  clientWriteTextFile: false,
+  acceptsUnadvertisedHttpMcp: true,
+  nonZeroExitFailsCommand: true,
   commandOutlivesEndTurn: antigravityCommandOutlivesEndTurn,
+  normalizeCommandEvent: normalizeAntigravityCommandEvent,
+  normalizeToolCallEvent: normalizeAntigravityToolCallEvent,
+  planStepsFromToolCall: antigravityPlanStepsFromToolCall,
   systemPromptParams: (instructions, capabilities) =>
     antigravitySystemPromptAppendSchema.safeParse(capabilities.meta).success
       ? { _meta: { antigravity: { systemPrompt: { append: instructions } } } }

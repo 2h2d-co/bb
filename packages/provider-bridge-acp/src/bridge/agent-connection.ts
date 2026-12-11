@@ -392,9 +392,13 @@ export function createAcpAgentConnection(
   };
 }
 
-function acpClientCapabilities(fsAccess: boolean, elicitation: boolean) {
+function acpClientCapabilities(
+  fsAccess: boolean,
+  elicitation: boolean,
+  writeTextFile = fsAccess,
+) {
   return {
-    fs: { readTextFile: fsAccess, writeTextFile: fsAccess },
+    fs: { readTextFile: fsAccess, writeTextFile },
     terminal: false,
     auth: { terminal: true },
     session: { compaction: {} },
@@ -408,9 +412,11 @@ export async function requestAcpInitialize(
   connection: AcpAgentConnection,
   {
     fsAccess,
+    writeTextFile,
     elicitation = false,
   }: {
     fsAccess: boolean;
+    writeTextFile?: boolean;
     elicitation?: boolean;
   },
 ): Promise<AcpAgentCapabilities> {
@@ -419,7 +425,11 @@ export async function requestAcpInitialize(
     params: {
       protocolVersion: ACP_CLIENT_PROTOCOL_VERSION,
       clientInfo: { name: "bb", version: "1.0.0" },
-      clientCapabilities: acpClientCapabilities(fsAccess, elicitation),
+      clientCapabilities: acpClientCapabilities(
+        fsAccess,
+        elicitation,
+        writeTextFile,
+      ),
     },
     resultSchema: z.unknown(),
     timeoutMs: ACP_INITIALIZE_TIMEOUT_MS,

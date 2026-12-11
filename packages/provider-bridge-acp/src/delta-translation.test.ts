@@ -3964,4 +3964,141 @@ describe("acp dialect tool call event normalization", () => {
       },
     ]);
   });
+
+  it("normalizes Antigravity CommandLine, combinedOutput, and non-zero exit code failure", () => {
+    const translator = createAcpDeltaTranslator({
+      cwd: "/repo",
+      dialect: resolveAcpDialect({ dialectId: "antigravity", command: "agy" }),
+    });
+    const ctx = { threadId: THREAD_ID };
+    const opened = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-cmd-1",
+        title: "Running run_command",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { CommandLine: "pnpm check" },
+      }),
+      ctx,
+    );
+    expect(opened).toMatchObject([
+      expect.objectContaining({}),
+      expect.objectContaining({}),
+      {
+        kind: "item.open",
+        item: { type: "command", command: "pnpm check", cwd: "/repo" },
+      },
+    ]);
+
+    const closed = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "agy-cmd-1",
+        status: "completed",
+        rawOutput: { combinedOutput: "lint error\n", exitCode: 1 },
+      }),
+      ctx,
+    );
+    expect(closed).toMatchObject([
+      {
+        kind: "item.close",
+        status: "failed",
+        exitCode: 1,
+        aggregatedOutput: "lint error\n",
+        item: { type: "command", command: "pnpm check" },
+      },
+    ]);
+  });
+
+  it("synthesizes fileChange diffs from Antigravity TargetFile and ReplacementChunks", () => {
+    const translator = createAcpDeltaTranslator({
+      cwd: "/repo",
+      dialect: resolveAcpDialect({ dialectId: "antigravity", command: "agy" }),
+    });
+    const ctx = { threadId: THREAD_ID };
+    const closed = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-edit-1",
+        title: "Edit src/app.ts",
+        kind: "edit",
+        status: "completed",
+        rawInput: {
+          TargetFile: "src/app.ts",
+          ReplacementChunks: [
+            {
+              TargetContent: "const a = 1;",
+              ReplacementContent: "const a = 2;",
+            },
+          ],
+        },
+      }),
+      ctx,
+    );
+    expect(closed.find((delta) => delta.kind === "item.close")).toMatchObject({
+      kind: "item.close",
+      status: "completed",
+      item: {
+        type: "fileChange",
+        changes: [
+          {
+            path: "/repo/src/app.ts",
+            kind: "update",
+            oldText: "const a = 1;",
+            newText: "const a = 2;",
+          },
+        ],
+      },
+    });
+  });
+
+  it("maps Antigravity Run update_steps tool calls to native planSteps without duplicate generic rows", () => {
+    const translator = createAcpDeltaTranslator({
+      cwd: "/repo",
+      dialect: resolveAcpDialect({ dialectId: "antigravity", command: "agy" }),
+    });
+    const ctx = { threadId: THREAD_ID };
+    const first = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-steps-1",
+        title: "Run update_steps",
+        kind: "other",
+        status: "in_progress",
+        rawInput: {
+          steps: [
+            { title: "Audit ACP", status: "done" },
+            { title: "Fix bugs", status: "in_progress" },
+            { title: "Run tests", status: "pending" },
+          ],
+        },
+      }),
+      ctx,
+    );
+    expect(first).toMatchObject([
+      {
+        kind: "item.close",
+        key: { channel: "planSteps" },
+        status: "completed",
+        item: {
+          type: "planSteps",
+          steps: [
+            { step: "Audit ACP", status: "completed" },
+            { step: "Fix bugs", status: "active" },
+            { step: "Run tests", status: "pending" },
+          ],
+        },
+      },
+    ]);
+    const followUp = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "agy-steps-1",
+        status: "completed",
+      }),
+      ctx,
+    );
+    expect(followUp).toEqual([]);
+  });
 });

@@ -682,11 +682,15 @@ async function buildSessionMcpServers(args: {
   params: AcpSessionParams;
   env: NodeJS.ProcessEnv;
   capabilities: AcpAgentCapabilities;
+  dialect: AcpDialect;
   warn: (summary: string) => void;
 }): Promise<AcpSessionMcpServer[]> {
+  const mcpCapabilities = args.dialect.acceptsUnadvertisedHttpMcp
+    ? { ...args.capabilities.mcp, http: true }
+    : args.capabilities.mcp;
   const contributedServers = toContributedMcpServers({
     mcpServers: args.params.mcpServers ?? [],
-    capabilities: args.capabilities.mcp,
+    capabilities: mcpCapabilities,
     reservedNames: new Set([ACP_BRIDGE_MCP_SERVER_NAME]),
     stdioProxy: ({ name, url, headers }) => ({
       name,
@@ -705,7 +709,7 @@ async function buildSessionMcpServers(args: {
   const workspaceServers = await readWorkspaceMcpServers({
     cwd: args.params.cwd,
     env: args.env,
-    capabilities: args.capabilities.mcp,
+    capabilities: mcpCapabilities,
     reservedNames: new Set([
       ACP_BRIDGE_MCP_SERVER_NAME,
       ...contributedServers.map((server) => server.name),
@@ -2830,6 +2834,7 @@ async function startAgentSession(
   try {
     const capabilities = await requestAcpInitialize(connection, {
       fsAccess: true,
+      writeTextFile: dialect.clientWriteTextFile ?? true,
       elicitation: true,
     });
     session.capabilities = capabilities;
@@ -2855,6 +2860,7 @@ async function startAgentSession(
       params,
       env: childEnv,
       capabilities,
+      dialect,
       warn: (summary) =>
         emitStartNotification(ACP_WARNING_METHOD, {
           threadId: bbThreadId,

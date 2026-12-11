@@ -23,14 +23,25 @@ export type AcpToolCallOperation =
   | { kind: "generic" };
 
 const acpRawInputCommandSchema = z
-  .object({ command: z.string() })
+  .object({
+    command: z.string().optional(),
+    CommandLine: z.string().optional(),
+    command_line: z.string().optional(),
+    commandLine: z.string().optional(),
+  })
   .passthrough();
 const acpRawInputPathSchema = z
   .object({
     path: z.string().optional(),
+    Path: z.string().optional(),
     filePath: z.string().optional(),
     file_path: z.string().optional(),
     target_file: z.string().optional(),
+    TargetFile: z.string().optional(),
+    absolute_path: z.string().optional(),
+    AbsolutePath: z.string().optional(),
+    File: z.string().optional(),
+    DirectoryPath: z.string().optional(),
   })
   .passthrough();
 
@@ -74,8 +85,16 @@ export function extractAcpCommand(
   event: Pick<AcpToolCallOperationInput, "rawInput" | "title">,
 ): string | undefined {
   const parsed = acpRawInputCommandSchema.safeParse(event.rawInput);
-  if (parsed.success && parsed.data.command.trim().length > 0) {
-    return parsed.data.command;
+  if (parsed.success) {
+    const command = [
+      parsed.data.command,
+      parsed.data.CommandLine,
+      parsed.data.command_line,
+      parsed.data.commandLine,
+    ].find(isNonBlank);
+    if (command !== undefined) {
+      return command;
+    }
   }
   return toOptionalString(event.title);
 }
@@ -108,9 +127,15 @@ export function extractAcpToolCallPaths(
   }
   const rawInputPath = [
     parsed.data.path,
+    parsed.data.Path,
     parsed.data.filePath,
     parsed.data.file_path,
     parsed.data.target_file,
+    parsed.data.TargetFile,
+    parsed.data.absolute_path,
+    parsed.data.AbsolutePath,
+    parsed.data.File,
+    parsed.data.DirectoryPath,
   ].find(isNonBlank);
   return rawInputPath === undefined
     ? []

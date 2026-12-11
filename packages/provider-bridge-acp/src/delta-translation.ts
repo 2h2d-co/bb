@@ -265,6 +265,7 @@ export function createAcpDeltaTranslator(
 
   const openAgentCompactions = new Set<string>();
   const finishedAgentCompactions = new Set<string>();
+  const planToolCallKeys = new Set<string>();
   const backgroundCommands = new Map<
     string,
     { event: AcpToolCallUpdateEvent; command: string }
@@ -515,22 +516,23 @@ export function createAcpDeltaTranslator(
     context: AcpDeltaTranslationContext | undefined,
     event: AcpToolCallUpdateEvent,
   ): AcpClassifiedToolCall {
+    const normalized = dialect.normalizeToolCallEvent?.(event, event) ?? event;
     const binding = injectedToolBindings.get(
-      callKey(context, event.toolCallId),
+      callKey(context, normalized.toolCallId),
     );
     if (binding === undefined) {
-      const dialectShape = dialect.classifyToolCall?.(event);
+      const dialectShape = dialect.classifyToolCall?.(normalized);
       if (dialectShape !== undefined) {
         return dialectShape;
       }
     }
     const ran =
       binding?.arguments === undefined
-        ? event
-        : { ...event, rawInput: binding.arguments };
+        ? normalized
+        : { ...normalized, rawInput: binding.arguments };
     return classifyAcpToolCall(ran, binding?.tool, {
       ...pathOptions,
-      existedBefore: fileExistence.get(callKey(context, event.toolCallId)),
+      existedBefore: fileExistence.get(callKey(context, normalized.toolCallId)),
     });
   }
 
@@ -772,6 +774,15 @@ export function createAcpDeltaTranslator(
       classified.item.type === "command"
         ? commandCloseFields(args.event, args.status)
         : genericCloseFields(args.event);
+    const status: ThreadEventItemStatus =
+      classified.item.type === "command" &&
+      dialect.nonZeroExitFailsCommand === true &&
+      args.status === "completed" &&
+      "exitCode" in closeFields &&
+      closeFields.exitCode !== undefined &&
+      closeFields.exitCode !== 0
+        ? "failed"
+        : args.status;
     const key = { providerItemId: args.event.toolCallId };
     const noTurnFallback = args.noTurnFallback
       ? { noTurnFallback: args.noTurnFallback }
@@ -779,7 +790,7 @@ export function createAcpDeltaTranslator(
     const close: ThreadDelta = {
       kind: "item.close",
       key,
-      status: args.status,
+      status,
       ...closeFields,
       item: classified.item,
       presentation: classified.presentation,
@@ -993,8 +1004,27 @@ export function createAcpDeltaTranslator(
           return suppressedUnhandled(rawEvent);
         }
         const event = withDialectIdentity(parsed.data);
-        const flush = [closeThoughtStream(), closeAssistantStream()];
         const announcedKey = callKey(context, event.toolCallId);
+        const planFromTool = dialect.planStepsFromToolCall?.(event);
+        if (planFromTool?.isPlanTool) {
+          if (!isTerminalAcpStatus(event.status)) {
+            planToolCallKeys.add(announcedKey);
+          }
+          if (planFromTool.steps === undefined) {
+            return [];
+          }
+          return [
+            {
+              kind: "item.close",
+              key: { channel: PLAN_STEPS_CHANNEL },
+              status: "completed",
+              item: { type: "planSteps", steps: planFromTool.steps },
+              presentation: planStepsPresentation(planFromTool.steps),
+              noTurnFallback: noTurnFallbackFor(rawEvent),
+            },
+          ];
+        }
+        const flush = [closeThoughtStream(), closeAssistantStream()];
         const bound = bindAnnouncedCall(context, event);
         if (bound !== undefined) {
           injectedToolBindings.set(announcedKey, bound);
@@ -1037,6 +1067,27 @@ export function createAcpDeltaTranslator(
         }
         const event = withDialectIdentity(parsed.data);
         const key = callKey(context, event.toolCallId);
+        const planFromTool = dialect.planStepsFromToolCall?.(event);
+        if (planFromTool?.isPlanTool || planToolCallKeys.has(key)) {
+          if (isTerminalAcpStatus(event.status)) {
+            planToolCallKeys.delete(key);
+          } else {
+            planToolCallKeys.add(key);
+          }
+          if (planFromTool?.steps === undefined) {
+            return [];
+          }
+          return [
+            {
+              kind: "item.close",
+              key: { channel: PLAN_STEPS_CHANNEL },
+              status: "completed",
+              item: { type: "planSteps", steps: planFromTool.steps },
+              presentation: planStepsPresentation(planFromTool.steps),
+              noTurnFallback: noTurnFallbackFor(rawEvent),
+            },
+          ];
+        }
         const background = backgroundCommands.get(key);
         if (background !== undefined) {
           const merged = mergeAcpToolCallEvents(background.event, event);
