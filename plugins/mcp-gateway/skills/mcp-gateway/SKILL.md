@@ -38,7 +38,7 @@ When a server asks the user a question while a tool runs, bb shows the question 
 Use these tools when the user asks you to connect, import, switch on or off, or remove an MCP server, or when a task needs a server bb does not have yet and the user agrees:
 
 - `bb_mcp_add_connection` with `name`, `url`, `reason`, and `secrets` when the server needs an API key: `[{ "kind": "header", "name": "Authorization", "description": "Linear API key" }]`. Declare nothing for a server that uses OAuth: the user signs in after approving.
-- `bb_mcp_import_connections`: without `names` it lists the servers Claude Code, Codex, OpenCode, Gemini and `.mcp.json` files have on this thread's machine (or on the named `machine` for a hostless thread; supply `projectPath` for project configs). With `names` (from that list) it imports them.
+- `bb_mcp_import_connections`: without `names` it lists the servers Claude Code, Codex, OpenCode, Gemini and `.mcp.json` files have on this thread's machine, or on a hostless thread's only attached work environment's machine (otherwise pass `machine`; supply `projectPath` for project configs). With `names` (from that list) it imports them.
 - `bb_mcp_update_connection`: `enabledForThread`, `enabledForProject`, `tools: { enable, disable }`, `url`, `name`, `secrets`, `home`.
 - `bb_mcp_sign_in` when a call failed with `<name> needs you to sign in`.
 - `bb_mcp_remove_connection` with a `reason`.
@@ -78,7 +78,7 @@ Rules:
 
 ## Copy connections from an agent
 
-1. List first: `bb mcp-gateway import [--machine <name-or-id>] [--project-path <absolute-path>] [--json]`. The machine defaults to the one running bb, or the first online machine. The project path is on that machine. The scan checks Claude Code, Codex, OpenCode and Gemini CLI settings. It does not edit them or run the servers.
+1. List first: `bb mcp-gateway import [--machine <name-or-id>] [--project-path <absolute-path>] [--json]`. The machine defaults to the one this `bb` command runs on. The project path is on that machine. The scan checks Claude Code, Codex, OpenCode and Gemini CLI settings. It does not edit them or run the servers.
 2. Review the names, addresses, and headers to re-enter with the user. Use the same machine and project path with `--apply <key> [<key> ...]` to copy selected definitions, or `--all` if the user wants all eligible entries. An import re-reads the files and skips changed definitions and addresses already connected. From your thread, `--apply` and `--all` show the user a card listing exactly those entries and import only if they approve; the card proposes every project and every thread (`--home project` and `--this-thread-only` start it narrower) and the user picks before approving. From a terminal, imported connections are on for every project unless `--home <project-id>` or `--off`.
 3. From a thread, bb asks the user for the header values in a masked card right after the import. Otherwise tell the user which header names need values. To check the remaining names later without a scan, use `bb mcp-gateway import --needs-values <connection> [--json]`. They can open the connection in Settings → MCP connections and choose **Enter values**. Never ask for a token in chat, copy an environment variable reference, or read an agent's file to recover a key. To check the server after configuration, use `bb mcp-gateway test <connection>`.
 

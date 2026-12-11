@@ -31,6 +31,7 @@ export type {
   PluginServerBridgeTurnSteerParams as experimental_PluginServerBridgeTurnSteerParams,
 } from "./server-bridge-contract.js";
 export * from "./cli-spec.js";
+export * from "./cli-host.js";
 export * from "./host-contract.js";
 export type * from "./json-value.js";
 export * from "./rpc-contract.js";

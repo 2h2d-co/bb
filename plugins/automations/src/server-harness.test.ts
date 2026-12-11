@@ -84,12 +84,12 @@ it.each([
         "--script-file",
         file,
       ],
-      { cwd },
+      { cwd, experimental_hostId: "host_remote" },
     );
     expect(result.exitCode, result.stderr).toBe(0);
     expect(result.stdout).toContain(`${sep}check.sh`);
     expect(host.harness.sdk.callsTo("files.read")).toEqual([
-      [expect.objectContaining({ path: expected })],
+      [expect.objectContaining({ hostId: "host_remote", path: expected })],
     ]);
   } finally {
     await host.harness.lifecycle.dispose();
@@ -111,7 +111,7 @@ it("rejects a script file path that names no file", async () => {
         "--script-file",
         "/",
       ],
-      { cwd: "/workspace" },
+      { cwd: "/workspace", experimental_hostId: "host_fake" },
     );
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr).toContain("--script-file must name a file");
@@ -1058,19 +1058,22 @@ describe("automations server plugin harness", () => {
       trigger: { triggerType: "schedule", cron: "0 9 * * *", timezone: "UTC" },
     });
 
-    const environmentUpdate = await harness.runCli([
-      "update",
-      created.id,
-      "--project",
-      PROJECT_ID,
-      "--prompt",
-      "use the new workspace",
-      "--permission-mode",
-      "auto",
-      "--environment",
-      "/tmp/design-doctrine",
-      "--json",
-    ]);
+    const environmentUpdate = await harness.runCli(
+      [
+        "update",
+        created.id,
+        "--project",
+        PROJECT_ID,
+        "--prompt",
+        "use the new workspace",
+        "--permission-mode",
+        "auto",
+        "--environment",
+        "/tmp/design-doctrine",
+        "--json",
+      ],
+      { experimental_hostId: "host_fake" },
+    );
     expect(environmentUpdate.exitCode).toBe(0);
     const environmentTargeted = automationDetailResponseSchema.parse(
       JSON.parse(environmentUpdate.stdout ?? ""),
@@ -1117,17 +1120,20 @@ describe("automations server plugin harness", () => {
       },
     });
 
-    const worktreeUpdate = await harness.runCli([
-      "update",
-      created.id,
-      "--project",
-      PROJECT_ID,
-      "--new-environment",
-      "worktree",
-      "--base-branch",
-      "release",
-      "--json",
-    ]);
+    const worktreeUpdate = await harness.runCli(
+      [
+        "update",
+        created.id,
+        "--project",
+        PROJECT_ID,
+        "--new-environment",
+        "worktree",
+        "--base-branch",
+        "release",
+        "--json",
+      ],
+      { experimental_hostId: "host_fake" },
+    );
     expect(worktreeUpdate.exitCode).toBe(0);
     const worktreeTargeted = automationDetailResponseSchema.parse(
       JSON.parse(worktreeUpdate.stdout ?? ""),
@@ -1167,7 +1173,7 @@ describe("automations server plugin harness", () => {
       workspace: { type: "managed-worktree", baseBranch: { kind: "default" } },
     },
   ])(
-    "runs $flags on the calling thread's machine",
+    "runs $flags on the machine the command runs on",
     async ({ flags, workspace }) => {
       const { harness } = await bootAutomationsPlugin();
       try {
@@ -1193,7 +1199,7 @@ describe("automations server plugin harness", () => {
             ...flags,
             "--json",
           ],
-          { threadId: THREAD_ID },
+          { threadId: THREAD_ID, experimental_hostId: "host_caller" },
         );
         expect(result.exitCode).toBe(0);
         expect(
@@ -1208,7 +1214,7 @@ describe("automations server plugin harness", () => {
     },
   );
 
-  it("requires --host for hostless new-worktree placement", async () => {
+  it("places a hostless thread's new worktree on the invoking machine, or asks for --host when unknown", async () => {
     const { harness } = await bootAutomationsPlugin();
     try {
       harness.sdk.stub("threads.get", async ({ threadId }) => ({
@@ -1235,6 +1241,15 @@ describe("automations server plugin harness", () => {
       const missing = await harness.runCli(args, { threadId: THREAD_ID });
       expect(missing.exitCode).toBe(1);
       expect(missing.stderr).toContain("pass --host <machine>");
+      expect(missing.stderr).not.toContain("has no environment");
+      const invoking = await harness.runCli([...args, "--json"], {
+        threadId: THREAD_ID,
+        experimental_hostId: "host_inv",
+      });
+      expect(invoking.exitCode, invoking.stderr).toBe(0);
+      expect(
+        JSON.parse(invoking.stdout ?? "{}").execution.environment,
+      ).toMatchObject({ hostId: "host_inv" });
       harness.sdk.stub("hosts.list", async () => [
         { id: "host_test", name: "bee" },
       ]);
