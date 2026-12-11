@@ -3619,6 +3619,178 @@ describe("acp bridge", () => {
     );
   });
 
+  it("keeps an Antigravity command that outlives end_turn as a running background task until agy reports it", async () => {
+    const { providerThreadId } = await startThread({
+      dialectId: "antigravity",
+    });
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "then-background-command", mentions: [] }],
+    });
+    await waitForResponse(turnId);
+    await waitForTurnCompleted();
+
+    await vi.waitFor(
+      () => {
+        expect(
+          threadEvents().some(
+            (event) => event.type === "item/backgroundTask/completed",
+          ),
+        ).toBe(true);
+      },
+      { timeout: 5_000 },
+    );
+
+    const itemTypeOf = (event: Record<string, unknown>): unknown =>
+      typeof event.item === "object" && event.item !== null
+        ? (event.item as Record<string, unknown>).type
+        : undefined;
+    const events = threadEvents();
+    expect(
+      events.filter((event) => event.type === "turn/started"),
+    ).toHaveLength(1);
+    expect(
+      events.filter((event) => event.type === "turn/completed"),
+    ).toHaveLength(1);
+    expect(
+      events.filter(
+        (event) =>
+          event.type === "item/completed" &&
+          itemTypeOf(event) === "commandExecution",
+      ),
+    ).toEqual([]);
+    expect(
+      events.filter(
+        (event) =>
+          event.type === "item/started" &&
+          itemTypeOf(event) === "backgroundTask",
+      ),
+    ).toMatchObject([
+      {
+        type: "item/started",
+        item: {
+          type: "backgroundTask",
+          familyId: "agy-bg-cmd",
+          taskType: "local_bash",
+          description: "sleep 90",
+          status: "pending",
+          taskStatus: "running",
+        },
+      },
+    ]);
+    expect(
+      events.filter((event) => event.type === "item/backgroundTask/progress"),
+    ).toMatchObject([
+      {
+        type: "item/backgroundTask/progress",
+        item: {
+          type: "backgroundTask",
+          familyId: "agy-bg-cmd",
+          taskType: "local_bash",
+          status: "pending",
+          taskStatus: "running",
+          summary: "still running",
+        },
+      },
+    ]);
+    expect(
+      events.filter((event) => event.type === "item/backgroundTask/completed"),
+    ).toMatchObject([
+      {
+        type: "item/backgroundTask/completed",
+        item: {
+          type: "backgroundTask",
+          familyId: "agy-bg-cmd",
+          taskType: "local_bash",
+          description: "sleep 90",
+          status: "completed",
+          taskStatus: "completed",
+          summary: "done\n",
+        },
+      },
+    ]);
+  });
+
+  it("stops an Antigravity background command's task when the thread stops", async () => {
+    const { providerThreadId } = await startThread({
+      dialectId: "antigravity",
+    });
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [
+        { type: "text", text: "then-background-command-hang", mentions: [] },
+      ],
+    });
+    await waitForResponse(turnId);
+    await waitForTurnCompleted();
+
+    expect(
+      threadEvents().filter(
+        (event) =>
+          event.type === "item/started" &&
+          typeof event.item === "object" &&
+          event.item !== null &&
+          (event.item as Record<string, unknown>).type === "backgroundTask",
+      ),
+    ).toHaveLength(1);
+
+    await stopThread(providerThreadId);
+
+    expect(
+      threadEvents().filter(
+        (event) => event.type === "item/backgroundTask/completed",
+      ),
+    ).toMatchObject([
+      {
+        type: "item/backgroundTask/completed",
+        item: {
+          type: "backgroundTask",
+          familyId: "agy-bg-cmd",
+          taskType: "local_bash",
+          status: "interrupted",
+          taskStatus: "stopped",
+        },
+      },
+    ]);
+  });
+
+  it("still closes an open command at end_turn for the generic acp dialect", async () => {
+    const { providerThreadId } = await startThread({ dialectId: "acp" });
+    const turnId = sendTurnRequest("turn/start", providerThreadId, {
+      input: [
+        { type: "text", text: "then-background-command-hang", mentions: [] },
+      ],
+    });
+    await waitForResponse(turnId);
+    await waitForTurnCompleted();
+
+    const itemTypeOf = (event: Record<string, unknown>): unknown =>
+      typeof event.item === "object" && event.item !== null
+        ? (event.item as Record<string, unknown>).type
+        : undefined;
+    expect(
+      threadEvents().filter(
+        (event) =>
+          event.type === "item/started" &&
+          itemTypeOf(event) === "backgroundTask",
+      ),
+    ).toEqual([]);
+    expect(
+      threadEvents().filter(
+        (event) =>
+          event.type === "item/completed" &&
+          itemTypeOf(event) === "commandExecution",
+      ),
+    ).toMatchObject([
+      {
+        type: "item/completed",
+        item: {
+          type: "commandExecution",
+          status: "completed",
+          command: "sleep 90",
+        },
+      },
+    ]);
+  });
+
   it("auto-allows permission requests in full mode", async () => {
     const { providerThreadId } = await startThread({ permissionMode: "full" });
     const turnId = sendTurnRequest("turn/start", providerThreadId, {

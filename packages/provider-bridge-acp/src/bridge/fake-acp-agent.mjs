@@ -1124,6 +1124,33 @@ async function handlePrompt(message) {
       );
     }
     notifyUpdate(messageChunk(`elicitation:${JSON.stringify(result)}`));
+  } else if (text.includes("then-background-command")) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "agy-bg-cmd",
+      title: "sleep 90",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command: "sleep 90" },
+    });
+    if (!text.includes("then-background-command-hang")) {
+      setTimeout(() => {
+        notifyUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "agy-bg-cmd",
+          status: "in_progress",
+          rawOutput: { stdout: "still running" },
+        });
+      }, UNPROMPTED_DELAY_MS);
+      setTimeout(() => {
+        notifyUpdate({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "agy-bg-cmd",
+          status: "completed",
+          rawOutput: { stdout: "done\n", exitCode: 0 },
+        });
+      }, UNPROMPTED_DELAY_MS + 150);
+    }
   } else if (text.includes("then-unprompted-open-tool")) {
     notifyUpdate(messageChunk("prompted reply"));
     setTimeout(() => {

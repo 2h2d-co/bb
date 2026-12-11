@@ -23,6 +23,21 @@ export function commandPresentation(command: string): DeltaPresentation {
   );
 }
 
+export function backgroundCommandPresentation(
+  command: string,
+): DeltaPresentation {
+  return withTitle(
+    {
+      label: {
+        pending: "Running background command",
+        completed: "Background command finished",
+      },
+      icon: { glyph: "Terminal" },
+    },
+    presentationTitle(stripCodeTicks(command)),
+  );
+}
+
 export type AcpFileChangeVerb = "add" | "update" | "delete";
 
 export function fileChangePresentation(args: {

@@ -62,6 +62,7 @@ import {
   ACP_COMPACTION_COMPLETED_METHOD,
   ACP_COMPACTION_STARTED_METHOD,
   ACP_DEFAULT_MODEL_ID,
+  ACP_BACKGROUND_TASKS_STOPPED_METHOD,
   ACP_FS_WRITE_METHOD,
   ACP_TURN_COMPLETED_METHOD,
   ACP_PROMPT_INTERRUPTED_METHOD,
@@ -258,6 +259,7 @@ interface AcpThreadSession {
   openAgentCompactionIds: Set<string>;
   finishedAgentCompactionIds: Set<string>;
   openExtensionCompactionIds: Map<string, string>;
+  outlivingToolCallIds: Set<string>;
   awaitingLateCompactionReport: boolean;
   queuedInputs: AcpPendingTurnInput[];
   steering: AcpSessionSteering | undefined;
@@ -2747,7 +2749,9 @@ async function startAgentSession(
       handleAgentNotification(session, method, notificationParams),
     onRequest: (method, requestParams, responder) =>
       handleAgentRequest(session, method, requestParams, responder),
-    isSessionIdle: () => session.activePromptKind === null,
+    isSessionIdle: () =>
+      session.activePromptKind === null &&
+      session.outlivingToolCallIds.size === 0,
     onExit: (info) => {
       const wasCurrent = sessionsByBbThreadId.get(bbThreadId) === session;
       cancelPendingPermissions(session);
@@ -2755,6 +2759,7 @@ async function startAgentSession(
         removeSession(session);
         return;
       }
+      stopOutlivingBackgroundTasks(session);
       if (!connection.exitedCleanlyWhileIdle) {
         emitSessionError(
           session,
@@ -2795,6 +2800,7 @@ async function startAgentSession(
     openAgentCompactionIds: new Set(),
     finishedAgentCompactionIds: new Set(),
     openExtensionCompactionIds: new Map(),
+    outlivingToolCallIds: new Set(),
     awaitingLateCompactionReport: false,
     queuedInputs: [],
     steering: undefined,
@@ -3129,9 +3135,20 @@ async function stopSession(
     }
   }
   settleInterruptedPrompt(session);
+  stopOutlivingBackgroundTasks(session);
 
   await session.connection.kill();
   removeSession(session);
+}
+
+function stopOutlivingBackgroundTasks(session: AcpThreadSession): void {
+  if (session.outlivingToolCallIds.size === 0) {
+    return;
+  }
+  session.outlivingToolCallIds.clear();
+  emitForSession(session, ACP_BACKGROUND_TASKS_STOPPED_METHOD, {
+    threadId: session.bbThreadId,
+  });
 }
 
 function settleInterruptedPrompt(session: AcpThreadSession): void {
@@ -3390,6 +3407,27 @@ function noteAgentResponse(
   }
 }
 
+function isOutlivingToolCallUpdate(
+  session: AcpThreadSession,
+  update: unknown,
+): { matched: boolean; toolCallId: string | undefined; terminal: boolean } {
+  if (
+    !isJsonObject(update) ||
+    update["sessionUpdate"] !== "tool_call_update" ||
+    typeof update["toolCallId"] !== "string"
+  ) {
+    return { matched: false, toolCallId: undefined, terminal: false };
+  }
+  const toolCallId = update["toolCallId"];
+  if (!session.outlivingToolCallIds.has(toolCallId)) {
+    return { matched: false, toolCallId: undefined, terminal: false };
+  }
+  const status = update["status"];
+  const terminal =
+    status === "completed" || status === "failed" || status === "cancelled";
+  return { matched: true, toolCallId, terminal };
+}
+
 function emitSessionUpdate(
   session: AcpThreadSession,
   update: unknown,
@@ -3403,13 +3441,20 @@ function emitSessionUpdate(
   ) {
     return;
   }
+  const outliving = isOutlivingToolCallUpdate(session, update);
+  if (outliving.matched && outliving.terminal && outliving.toolCallId) {
+    session.outlivingToolCallIds.delete(outliving.toolCallId);
+  }
   const events = session.model.applySessionUpdate(rawUpdate);
   publishSessionStateEvents(session, events);
   session.agentUpdateCount += 1;
   if (turnOutput) {
     session.turnOutputCount += 1;
   }
-  if (session.activePromptKind === null && startsAgentWork(events)) {
+  if (outliving.matched && session.activePromptKind === null) {
+    session.model.agentWorkSettled("end_turn");
+    session.model.closeUnfinishedToolCalls("cancelled");
+  } else if (session.activePromptKind === null && startsAgentWork(events)) {
     openAgentTurn(session);
   } else if (session.activePromptKind === "agent") {
     armAgentTurnQuietTimer(session);
@@ -3431,6 +3476,7 @@ async function releaseSession(session: AcpThreadSession): Promise<void> {
     "ACP session released before the steer was sent",
   );
   cancelPendingPermissions(session);
+  stopOutlivingBackgroundTasks(session);
   await session.connection.kill();
   removeSession(session);
 }
@@ -3589,6 +3635,13 @@ function finishTurn(
 ): void {
   if (session.activePromptKind !== "turn") {
     return;
+  }
+  if (stopReason === "end_turn") {
+    for (const toolCallId of session.translator.outlivingToolCallIdsForEndTurn(
+      session.bbThreadId,
+    )) {
+      session.outlivingToolCallIds.add(toolCallId);
+    }
   }
   session.turnStartedAtMs = undefined;
   for (const controller of session.pendingToolCalls) controller.abort();

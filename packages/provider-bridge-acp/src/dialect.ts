@@ -82,6 +82,7 @@ export interface AcpDialect {
     capabilities: AcpAgentCapabilities,
   ): Record<string, unknown> | undefined;
   readonly deferBridgeTools?: boolean;
+  commandOutlivesEndTurn?(event: AcpToolCallUpdateEvent): boolean;
   steering?(capabilities: AcpAgentCapabilities): AcpSessionSteering | undefined;
 }
 
@@ -785,9 +786,28 @@ const antigravitySystemPromptAppendSchema = z.object({
   }),
 });
 
+function antigravityCommandOutlivesEndTurn(
+  event: AcpToolCallUpdateEvent,
+): boolean {
+  if (event.kind !== "execute") {
+    return false;
+  }
+  const input = event.rawInput;
+  if (
+    typeof input === "object" &&
+    input !== null &&
+    !Array.isArray(input) &&
+    (input as Record<string, unknown>)["IsDaemon"] === true
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   id: "antigravity",
   deferBridgeTools: true,
+  commandOutlivesEndTurn: antigravityCommandOutlivesEndTurn,
   systemPromptParams: (instructions, capabilities) =>
     antigravitySystemPromptAppendSchema.safeParse(capabilities.meta).success
       ? { _meta: { antigravity: { systemPrompt: { append: instructions } } } }

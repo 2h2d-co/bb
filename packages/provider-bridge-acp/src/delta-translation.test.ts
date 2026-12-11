@@ -3880,4 +3880,88 @@ describe("acp dialect tool call event normalization", () => {
     expect(close).toMatchObject({ status: "completed" });
     expect(close).not.toHaveProperty("resultText");
   });
+
+  it("does not promote Antigravity IsDaemon commands to background tasks at end_turn", () => {
+    const translator = createAcpDeltaTranslator({
+      cwd: "/repo",
+      dialect: resolveAcpDialect({ dialectId: "antigravity", command: "agy" }),
+    });
+    const deltas = [
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "daemon-1",
+        title: "pnpm dev",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command: "pnpm dev", IsDaemon: true },
+      }),
+      turnCompletedEvent("end_turn"),
+    ].flatMap((event) =>
+      translator.translateAcpEvent(event, { threadId: THREAD_ID }),
+    );
+    expect(
+      deltas.filter(
+        (delta) =>
+          delta.kind === "item.open" && delta.item.type === "backgroundTask",
+      ),
+    ).toEqual([]);
+    expect(
+      deltas.filter(
+        (delta) => delta.kind === "item.close" && delta.item.type === "command",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("marks an Antigravity background command as failed when its final update exits non-zero", () => {
+    const translator = createAcpDeltaTranslator({
+      cwd: "/repo",
+      dialect: resolveAcpDialect({ dialectId: "antigravity", command: "agy" }),
+    });
+    const ctx = { threadId: THREAD_ID };
+    translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call",
+        toolCallId: "cmd-fail",
+        title: "pnpm test",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command: "pnpm test" },
+      }),
+      ctx,
+    );
+    const endDeltas = translator.translateAcpEvent(
+      turnCompletedEvent("end_turn"),
+      ctx,
+    );
+    expect(
+      endDeltas.find(
+        (delta) =>
+          delta.kind === "item.open" && delta.item.type === "backgroundTask",
+      ),
+    ).toBeDefined();
+    const finalDeltas = translator.translateAcpEvent(
+      updateEvent({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "cmd-fail",
+        status: "completed",
+        rawOutput: { stdout: "1 test failed\n", exitCode: 2 },
+      }),
+      ctx,
+    );
+    expect(finalDeltas).toMatchObject([
+      {
+        kind: "item.close",
+        status: "failed",
+        item: {
+          type: "backgroundTask",
+          familyId: "cmd-fail",
+          taskType: "local_bash",
+          status: "failed",
+          taskStatus: "failed",
+          summary: "1 test failed\n",
+          error: "Command exited with code 2",
+        },
+      },
+    ]);
+  });
 });
