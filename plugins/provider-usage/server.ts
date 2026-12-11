@@ -93,12 +93,68 @@ function normalizedUsage(
 type Provider = Awaited<
   ReturnType<BbPluginApi["sdk"]["providers"]["list"]>
 >[number];
+type ProviderCatalogEntry = Awaited<
+  ReturnType<BbPluginApi["sdk"]["providers"]["catalog"]>
+>[number];
+type ProviderMetadata = Pick<
+  Provider,
+  "id" | "displayName" | "logoUrl" | "icon" | "strings"
+>;
+
+function catalogProviderMetadata(
+  entry: ProviderCatalogEntry,
+): ProviderMetadata {
+  const icon = entry.info?.icon;
+  const strings = entry.info?.strings;
+  return {
+    id: entry.id,
+    displayName: entry.info?.displayName ?? entry.displayName,
+    logoUrl: entry.info?.logoUrl ?? entry.logoUrl,
+    ...(icon === undefined ? {} : { icon }),
+    ...(strings === undefined ? {} : { strings }),
+  };
+}
+
+function mergeProviderMetadata(
+  listed: readonly Provider[],
+  catalog: readonly ProviderCatalogEntry[],
+): {
+  providers: ProviderMetadata[];
+  providerOrder: Map<string, number>;
+} {
+  const byId = new Map<string, ProviderMetadata>();
+  const orderedIds: string[] = [];
+  const pushId = (id: string) => {
+    if (!orderedIds.includes(id)) orderedIds.push(id);
+  };
+  for (const entry of catalog) {
+    byId.set(entry.id, catalogProviderMetadata(entry));
+    pushId(entry.id);
+  }
+  for (const provider of listed) {
+    const existing = byId.get(provider.id);
+    byId.set(
+      provider.id,
+      existing === undefined
+        ? provider
+        : {
+            ...existing,
+            ...provider,
+            logoUrl: provider.logoUrl ?? existing.logoUrl,
+            icon: provider.icon ?? existing.icon,
+            strings: provider.strings ?? existing.strings,
+          },
+    );
+    pushId(provider.id);
+  }
+  return {
+    providers: [...byId.values()],
+    providerOrder: new Map(orderedIds.map((id, index) => [id, index])),
+  };
+}
 
 function normalizedProvider(
-  provider: Pick<
-    Provider,
-    "id" | "displayName" | "logoUrl" | "icon" | "strings"
-  >,
+  provider: ProviderMetadata,
   usage: Resource["usage"] | undefined,
 ): UsageProvider {
   return {
@@ -125,7 +181,7 @@ function resourceProvider(
   resource: UsageResourceList["resources"][number],
   measurement: UsageMeasurement | undefined,
   pluginId: string,
-  providers: Provider[],
+  providers: readonly ProviderMetadata[],
 ): UsageProvider {
   const metadata = providers.find(
     (provider) => provider.id === resource.providerId,
@@ -207,16 +263,22 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
   };
   const readUsage = async (request: UsageRequest): Promise<UsageSnapshot> => {
     const hostId = request.machineIds?.find((id) => !id.startsWith("source:"));
-    const [hosts, sources, providers, config] = await Promise.all([
-      bb.sdk.hosts
-        .list()
-        .then((hosts) => hosts.filter((host) => host.type !== "ephemeral")),
-      bb.sdk.plugins.experimental_discoverRpc({ method: usageListMethod }),
-      bb.sdk.providers
-        .list(hostId === undefined ? {} : { hostId })
-        .catch(() => []),
-      bb.sdk.system.config().catch(() => null),
-    ]);
+    const [hosts, sources, listedProviders, catalogProviders, config] =
+      await Promise.all([
+        bb.sdk.hosts
+          .list()
+          .then((hosts) => hosts.filter((host) => host.type !== "ephemeral")),
+        bb.sdk.plugins.experimental_discoverRpc({ method: usageListMethod }),
+        bb.sdk.providers
+          .list(hostId === undefined ? {} : { hostId })
+          .catch(() => []),
+        bb.sdk.providers.catalog().catch(() => []),
+        bb.sdk.system.config().catch(() => null),
+      ]);
+    const { providers, providerOrder } = mergeProviderMetadata(
+      listedProviders,
+      catalogProviders,
+    );
     hosts.sort(
       (a, b) =>
         Number(b.id === config?.primaryHostId) -
@@ -370,9 +432,6 @@ export default function providerUsagePlugin(bb: BbPluginApi): void {
         machine.providers.push(provider);
       }
     }
-    const providerOrder = new Map(
-      providers.map((provider, index) => [provider.id, index]),
-    );
     for (const machine of machines)
       machine.providers.sort(
         (a, b) =>

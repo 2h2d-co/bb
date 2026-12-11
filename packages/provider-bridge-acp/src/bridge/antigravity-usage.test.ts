@@ -141,6 +141,85 @@ describe("Antigravity quota collection", () => {
     });
   });
 
+  it("skips disabled, remaining_amount-only, and empty-group buckets and maps omitted window to custom", async () => {
+    const mixedOutput = {
+      status: "SUCCESS",
+      num_turns: 0,
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  name: "Weekly Limit Remaining",
+                  window: "weekly",
+                  remaining_fraction: 0.75,
+                  reset_time: "2026-11-28T16:27:36Z",
+                },
+                {
+                  name: "Daily Limit Remaining",
+                  remaining_fraction: 0.5,
+                },
+                {
+                  name: "Credits Remaining",
+                  remaining_amount: 500,
+                },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                {
+                  name: "Weekly Limit Remaining",
+                  window: "weekly",
+                  disabled: true,
+                },
+              ],
+            },
+            {
+              name: "Enterprise Pool",
+              buckets: [],
+            },
+          ],
+        },
+      },
+    };
+    expect(
+      providerUsageResultSchema.parse(
+        await readAntigravityUsage({
+          command,
+          env: { ...env, BB_TEST_AGY_OUTPUT: JSON.stringify(mixedOutput) },
+        }),
+      ),
+    ).toEqual({
+      supported: true,
+      usage: {
+        status: "ok",
+        accountKey: null,
+        accountEmail: null,
+        planLabel: null,
+        windows: [
+          {
+            label: "Gemini Models: Weekly Limit",
+            kind: "weekly",
+            model: "Gemini",
+            usedPercent: 25,
+            resetsAt: "2026-11-28T16:27:36Z",
+          },
+          {
+            label: "Gemini Models: Daily Limit",
+            kind: "custom",
+            model: "Gemini",
+            usedPercent: 50,
+            resetsAt: null,
+          },
+        ],
+      },
+    });
+  });
+
   it.each([
     "not json",
     JSON.stringify({ status: "ERROR", response: "secret-token" }),
