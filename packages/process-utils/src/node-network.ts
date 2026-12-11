@@ -2,10 +2,33 @@ const NODE_NETWORK_FLAGS = {
   "--use-system-ca": "NODE_USE_SYSTEM_CA",
   "--use-env-proxy": "NODE_USE_ENV_PROXY",
 } as const;
+const SYSTEM_CA_FLAG = "--use-system-ca";
 const ENV_PROXY_FLAG = "--use-env-proxy";
+const CONFLICTING_CA_FLAG_PATTERN =
+  /(?:^|[\s"'])--use[-_](?:openssl|bundled)[-_]ca(?=$|[\s"'])/u;
+const CONFLICTING_CA_ARGS = new Set([
+  "--use-openssl-ca",
+  "--use_openssl_ca",
+  "--use-bundled-ca",
+  "--use_bundled_ca",
+]);
 const PROXY_KEYS = new Set(["HTTP_PROXY", "HTTPS_PROXY"]);
 const NO_PROXY_KEY = "NO_PROXY";
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"];
+
+function hasConflictingCaFlag(
+  nodeArgs: readonly string[],
+  env: NodeJS.ProcessEnv,
+): boolean {
+  if (nodeArgs.some((arg) => CONFLICTING_CA_ARGS.has(arg))) {
+    return true;
+  }
+  const nodeOptions = env.NODE_OPTIONS;
+  return (
+    typeof nodeOptions === "string" &&
+    CONFLICTING_CA_FLAG_PATTERN.test(nodeOptions)
+  );
+}
 
 export interface NodeNetworkLaunch {
   nodeArgs: string[];
@@ -20,10 +43,13 @@ function isNodeNetworkFlag(
 }
 
 export function nodeNetworkArgs(env: NodeJS.ProcessEnv): string[] {
+  const skipSystemCa = hasConflictingCaFlag([], env);
   return Object.entries(NODE_NETWORK_FLAGS)
     .filter(
       ([flag, key]) =>
-        env[key] !== "0" && process.allowedNodeEnvironmentFlags.has(flag),
+        env[key] !== "0" &&
+        !(flag === SYSTEM_CA_FLAG && skipSystemCa) &&
+        process.allowedNodeEnvironmentFlags.has(flag),
     )
     .map(([flag]) => flag);
 }
@@ -80,8 +106,11 @@ export function nodeNetworkLaunch(
   nodeArgs: readonly string[],
   env: NodeJS.ProcessEnv,
 ): NodeNetworkLaunch {
+  const skipSystemCa = hasConflictingCaFlag(nodeArgs, env);
   const enabled = nodeArgs.filter(
-    (arg) => !isNodeNetworkFlag(arg) || env[NODE_NETWORK_FLAGS[arg]] !== "0",
+    (arg) =>
+      (!isNodeNetworkFlag(arg) || env[NODE_NETWORK_FLAGS[arg]] !== "0") &&
+      !(arg === SYSTEM_CA_FLAG && skipSystemCa),
   );
   if (!enabled.includes(ENV_PROXY_FLAG))
     return { nodeArgs: enabled, env, rejectedProxyKeys: [] };

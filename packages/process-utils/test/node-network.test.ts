@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { execHostFile, forkHostProcess } from "../src/index.js";
-import { nodeNetworkLaunch } from "../src/node-network.js";
+import { nodeNetworkArgs, nodeNetworkLaunch } from "../src/node-network.js";
 
 const FLAGS = ["--use-system-ca", "--use-env-proxy"];
 const LOOPBACK = "localhost,127.0.0.1,::1,[::1]";
@@ -18,6 +18,7 @@ afterEach(async () => {
 
 function proxyEnv(values: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.NODE_OPTIONS;
   for (const key of Object.keys(env))
     if (/^(?:https?|no)_proxy$/iu.test(key)) delete env[key];
   return { ...env, HTTP_PROXY: "", HTTPS_PROXY: "", NO_PROXY: "", ...values };
@@ -111,6 +112,30 @@ describe("nodeNetworkLaunch", () => {
       rejectedProxyKeys: [],
     });
   });
+
+  it.each([
+    "--use-openssl-ca",
+    "--use_openssl_ca",
+    "--max-old-space-size=4096 --use-bundled-ca",
+  ])("omits --use-system-ca when NODE_OPTIONS sets %s", (nodeOptions) => {
+    const env = { NODE_OPTIONS: nodeOptions };
+    expect(nodeNetworkArgs(env)).not.toContain("--use-system-ca");
+    expect(nodeNetworkLaunch(FLAGS, env)).toEqual({
+      nodeArgs: ["--use-env-proxy"],
+      env,
+      rejectedProxyKeys: [],
+    });
+  });
+
+  it("omits --use-system-ca when nodeArgs already passes --use-openssl-ca", () => {
+    expect(
+      nodeNetworkLaunch(["--use-openssl-ca", "--use-system-ca"], {}),
+    ).toEqual({
+      nodeArgs: ["--use-openssl-ca"],
+      env: {},
+      rejectedProxyKeys: [],
+    });
+  });
 });
 
 describe.skipIf(!supportsEnvProxy || process.platform === "win32")(
@@ -151,6 +176,28 @@ describe.skipIf(!supportsEnvProxy || process.platform === "win32")(
         );
       });
       expect(message).toEqual(["--use-system-ca"]);
+    });
+
+    it("starts a forked worker cleanly when NODE_OPTIONS sets --use-openssl-ca", async () => {
+      const root = await mkdtemp(join(tmpdir(), "bb-node-network-ca-"));
+      cleanups.push(() => rm(root, { recursive: true, force: true }));
+      const worker = join(root, "worker.cjs");
+      await writeFile(
+        worker,
+        "process.send(process.execArgv, () => process.exit(0));\n",
+      );
+      const child = forkHostProcess(worker, [], {
+        env: proxyEnv({ NODE_OPTIONS: "--use-openssl-ca" }),
+        execArgv: ["--use-system-ca"],
+        stdio: ["ignore", "ignore", "pipe", "ipc"],
+      });
+      const message = await new Promise<unknown>((resolve, reject) => {
+        child.once("message", resolve);
+        child.once("exit", (code) =>
+          reject(new Error(`worker exited with ${code}`)),
+        );
+      });
+      expect(message).toEqual([]);
     });
 
     it("reaches loopback directly while the proxy is unreachable", async () => {
